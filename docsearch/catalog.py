@@ -481,6 +481,21 @@ def walk_paths(
 # catalogue
 # ---------------------------------------------------------------------------
 
+def _folder_scope_clause(folder: str) -> tuple[str, list[str]]:
+    """Le dossier et toute son arborescence, jamais un dossier voisin.
+
+    « Qualite » ne doit pas ramener « Qualite2 » : le caractère qui suit doit
+    être un séparateur. LIKE garde un préfixe fixe, donc l'index sur
+    ``docs(folder, path)`` reste utilisable.
+    """
+    base = folder.rstrip("\\/")
+    escaped = base.replace("@", "@@").replace("%", "@%").replace("_", "@_")
+    return (
+        "(d.folder = ? OR d.folder LIKE ? ESCAPE '@' OR d.folder LIKE ? ESCAPE '@')",
+        [base, escaped + "\\%", escaped + "/%"],
+    )
+
+
 class Catalog:
     def __init__(self, db_file: str | Path):
         self.db_file = Path(db_file)
@@ -944,6 +959,7 @@ class Catalog:
         folder: str | None = None,
         exts: list[str] | None = None,
         offset: int = 0,
+        parent: str | None = None,
     ) -> dict:
         con = self.con()
         t0 = time.perf_counter()
@@ -961,15 +977,49 @@ class Catalog:
         # le total annoncé correspond toujours à ce qui est filtrable.
         rows: list[sqlite3.Row] = []
         total = 0
-        if match:
+        dirs: list[sqlite3.Row] = []
+        if parent is not None:
+            # Parcours : uniquement le contenu direct d'un dossier, plus ses
+            # sous-dossiers. C'est ce qui distingue « entrer dans un dossier »
+            # de « chercher dans un dossier » (qui prend toute l'arborescence).
+            here = parent.rstrip("\\/")
+            clauses = ["d.folder = ?"]
+            params: list = [here]
+            if ext_list:
+                clauses.append("d.ext IN (%s)" % ",".join("?" * len(ext_list)))
+                params.extend(ext_list)
+            base = "FROM docs d WHERE " + " AND ".join(clauses)
+            order = {
+                "date": "d.mtime DESC", "name": "d.name COLLATE NOCASE ASC",
+                "size": "d.size DESC", "relevance": "d.mtime DESC",
+            }.get(sort, "d.mtime DESC")
+            try:
+                total = con.execute("SELECT count(*) " + base, params).fetchone()[0]
+                rows = con.execute(
+                    "SELECT d.id,d.path,d.name,d.ext,d.folder,d.size,d.mtime,"
+                    "'' AS snip,0 AS score " + base
+                    + f" ORDER BY {order} LIMIT ? OFFSET ?",
+                    [*params, limit, offset],
+                ).fetchall()
+            except sqlite3.OperationalError:
+                total, rows = 0, []
+            try:
+                dirs = con.execute(
+                    "SELECT path, name, depth FROM folders WHERE parent = ? "
+                    "ORDER BY name COLLATE NOCASE LIMIT 500", (here,),
+                ).fetchall()
+            except sqlite3.OperationalError:
+                dirs = []
+        elif match:
             base = "FROM fts JOIN docs d ON d.id = fts.rowid WHERE fts MATCH ?"
             params: list = [match]
             if ext_list:
                 base += " AND d.ext IN (%s)" % ",".join("?" * len(ext_list))
                 params.extend(ext_list)
             if folder:
-                base += " AND d.folder LIKE ?"
-                params.append(folder.rstrip("\\/") + "%")
+                clause, extra = _folder_scope_clause(folder)
+                base += " AND " + clause
+                params.extend(extra)
             order = {
                 "date": "d.mtime DESC",
                 "name": "d.name COLLATE NOCASE ASC",
@@ -995,8 +1045,9 @@ class Catalog:
                 clauses.append("d.ext IN (%s)" % ",".join("?" * len(ext_list)))
                 params.extend(ext_list)
             if folder:
-                clauses.append("d.folder LIKE ?")
-                params.append(folder.rstrip("\\/") + "%")
+                clause, extra = _folder_scope_clause(folder)
+                clauses.append(clause)
+                params.extend(extra)
             if clauses:
                 base += " WHERE " + " AND ".join(clauses)
             order = {
@@ -1017,8 +1068,7 @@ class Catalog:
             except sqlite3.OperationalError:
                 rows = []
 
-        dirs = []
-        if match:
+        if match and parent is None:
             try:
                 dirs = con.execute(
                     "SELECT d.path, d.name, d.depth FROM fts_dirs "
@@ -1032,6 +1082,7 @@ class Catalog:
         return {
             "query": query,
             "folder": folder or "",
+            "parent": parent or "",
             "total": total,
             "offset": offset,
             "files": [

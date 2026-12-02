@@ -456,3 +456,47 @@ def test_dates_stockees_viennent_toutes_de_stat(tmp_path: Path) -> None:
             f"SELECT path, mtime_ns, verified FROM {table} WHERE verified=1"
         ):
             assert mtime_ns == os.stat(path).st_mtime_ns, path
+
+
+def test_parcours_dossier_montre_le_contenu_direct(tmp_path: Path) -> None:
+    share = tmp_path / "share"
+    make_share(share)
+    (share / "Qualite" / "Note_interne.pdf").write_bytes(b"%PDF")
+    catalog = Catalog(tmp_path / "index.db")
+    catalog.scan([str(share)], CONFIG)
+
+    qualite = str(share / "Qualite")
+    result = catalog.search("", parent=qualite)
+    assert sorted(f["name"] for f in result["folders"]) == ["CRS", "PRS"]
+    assert [f["name"] for f in result["files"]] == ["Note_interne.pdf"]
+    assert result["total"] == 1
+
+    crs = catalog.search("", parent=str(share / "Qualite" / "CRS"))
+    assert [f["name"] for f in crs["files"]] == ["Rapport_définitif_abioCALIB.pdf"]
+    assert crs["folders"] == []
+
+
+def test_recherche_dossier_ignore_les_dossiers_voisins(tmp_path: Path) -> None:
+    share = tmp_path / "share"
+    make_share(share)
+    voisin = share / "Qualite2"
+    voisin.mkdir()
+    (voisin / "Rapport_voisin.pdf").write_bytes(b"%PDF")
+    catalog = Catalog(tmp_path / "index.db")
+    catalog.scan([str(share)], CONFIG)
+
+    result = catalog.search("", folder=str(share / "Qualite"))
+    noms = [f["name"] for f in result["files"]]
+    assert "Rapport_voisin.pdf" not in noms
+    assert result["total"] == 2
+
+
+def test_recherche_dossier_par_mot_cle_reste_dans_le_dossier(tmp_path: Path) -> None:
+    share = tmp_path / "share"
+    make_share(share)
+    (share / "Serveurs" / "Rapport_serveurs.pdf").write_bytes(b"%PDF")
+    catalog = Catalog(tmp_path / "index.db")
+    catalog.scan([str(share)], CONFIG)
+
+    result = catalog.search("rapport", folder=str(share / "Qualite"))
+    assert [f["name"] for f in result["files"]] == ["Rapport_définitif_abioCALIB.pdf"]
