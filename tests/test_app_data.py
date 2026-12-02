@@ -68,3 +68,29 @@ def test_choose_data_dir_annulation(tmp_path, monkeypatch):
 
     api._window = Fenetre()
     assert api.choose_data_dir() == {"ok": False, "cancelled": True}
+
+
+def test_docx_bytes_pour_la_mise_en_page(tmp_path, monkeypatch):
+    import base64
+
+    courant = tmp_path / "courant"
+    courant.mkdir()
+    monkeypatch.setenv("DOCSEARCH_DATA", str(courant))
+    api = app_mod.Api()
+
+    document = tmp_path / "Plan.docx"
+    document.write_bytes(b"PK\x03\x04contenu")
+    resultat = api.docx_bytes(str(document))
+
+    assert resultat["ok"], resultat
+    assert base64.b64decode(resultat["data"]) == b"PK\x03\x04contenu"
+
+    autre = tmp_path / "plan.txt"
+    autre.write_text("x", encoding="utf-8")
+    assert not api.docx_bytes(str(autre))["ok"]
+
+    absent = tmp_path / "absent.docx"
+    assert not api.docx_bytes(str(absent))["ok"]
+
+    monkeypatch.setattr(app_mod, "DOCX_MAX_BYTES", 4)
+    assert api.docx_bytes(str(document)).get("too_big") is True

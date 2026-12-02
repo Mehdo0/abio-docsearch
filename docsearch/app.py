@@ -6,6 +6,7 @@ embarqués et les appels passent par l'API JavaScript de pywebview.
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import subprocess
@@ -29,6 +30,10 @@ from .paths import (
     ui_dir,
 )
 from .winpath import io_path
+
+# Au-delà, la mise en page dans la fenêtre coûterait plus qu'elle n'apporte :
+# l'aperçu texte reste affiché (bouton Ouvrir pour le document complet).
+DOCX_MAX_BYTES = 12 * 1024 * 1024
 
 
 class Api:
@@ -93,13 +98,44 @@ class Api:
     # -- recherche ----------------------------------------------------------
     def search(self, query: str, groups: list[str] | None = None,
                sort: str = "relevance", limit: int = 120,
-               folder: str | None = None, offset: int = 0) -> dict:
+               folder: str | None = None, offset: int = 0,
+               parent: str | None = None) -> dict:
         try:
             return self.catalog.search(query or "", groups or [], limit, sort,
-                                       folder, None, offset)
+                                       folder, None, offset, parent)
         except Exception as exc:
             return {"error": str(exc), "files": [], "folders": [], "ms": 0,
                     "total": 0, "total_indexed": 0}
+
+    def docx_bytes(self, path: str) -> dict:
+        """Octets du document Word, pour une mise en page dans l'interface.
+
+        Aucun moteur Office n'est requis : la page est reconstruite dans la
+        fenêtre à partir du fichier lui-même.
+        """
+        try:
+            target = io_path(path)
+            info = os.stat(target)
+        except OSError as exc:
+            return {"ok": False, "error": f"Fichier introuvable ({exc.strerror})."}
+        if Path(path).suffix.lower() not in (".docx", ".docm"):
+            return {"ok": False, "error": "Ce format n'a pas d'aperçu mis en page."}
+        if info.st_size > DOCX_MAX_BYTES:
+            return {"ok": False, "too_big": True,
+                    "error": "Document trop lourd pour un aperçu mis en page."}
+        try:
+            with open(target, "rb") as handle:
+                data = handle.read(DOCX_MAX_BYTES + 1)
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        if len(data) > DOCX_MAX_BYTES:
+            return {"ok": False, "too_big": True,
+                    "error": "Document trop lourd pour un aperçu mis en page."}
+        return {
+            "ok": True,
+            "bytes": len(data),
+            "data": base64.b64encode(data).decode("ascii"),
+        }
 
     def preview_page(self, path: str, page: int = 1, zoom: float = 1.0) -> dict:
         try:
