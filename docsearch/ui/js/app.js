@@ -14,7 +14,9 @@ const S = {
   query: "",
   type: "all",
   sort: "relevance",
-  folder: "",
+  browse: "",      // dossier parcouru (contenu affiché)
+  scope: "",       // recherche explicitement limitée à ce dossier
+  mode: "idle",    // idle | browse | search
   results: [],
   folders: [],
   total: 0,
@@ -79,6 +81,28 @@ function typeTile(kind) {
   return `<div class="type-icon type-${k}">${KIND_LABEL[k]}</div>`;
 }
 
+/* Un chemin trop long est coupé au milieu : le début s'efface, la fin reste
+   lisible (c'est elle qui dit où se trouve le document). */
+function pathHtml(path) {
+  const full = String(path || "");
+  if (full.length <= 46) {
+    return `<span class="p-full" title="${esc(full)}">${esc(full)}</span>`;
+  }
+  const segs = full.split(/[\\/]/);
+  const sep = full.includes("\\") ? "\\" : "/";
+  const tail = [];
+  let size = 0;
+  for (let i = segs.length - 1; i >= 0; i -= 1) {
+    tail.unshift(segs[i]);
+    size += segs[i].length + 1;
+    if (size >= 24 || tail.length >= 2) break;
+  }
+  const tailText = sep + tail.join(sep);
+  const headText = full.slice(0, Math.max(0, full.length - tailText.length));
+  return `<span class="p-head" title="${esc(full)}">${esc(headText)}</span>`
+    + `<span class="p-tail">${esc(tailText)}</span>`;
+}
+
 /* ------------------------------------------------------------------ init */
 
 async function init() {
@@ -130,10 +154,11 @@ function wire() {
     S.searchTimer = setTimeout(() => runSearch({ coalesce: true }), 130);
   });
   input.addEventListener("keydown", (event) => {
+    // Entrée valide la recherche. Elle n'ouvre jamais un document :
+    // ouvrir reste un geste de souris (double-clic ou bouton Ouvrir).
     if (event.key === "Enter") {
       event.preventDefault();
-      if (S.selected >= 0) openItem(S.results[S.selected]);
-      else runSearch();
+      runSearch();
     }
   });
   $("#btnSearch").addEventListener("click", () => { runSearch(); input.focus(); });
@@ -157,7 +182,11 @@ function wire() {
         });
         return;
       }
-      scopeFolder(folder.dataset.path);
+      if (action && action.dataset.act === "scope") {
+        scopeTo(folder.dataset.path);
+        return;
+      }
+      enterFolder(folder.dataset.path);
       return;
     }
     const row = event.target.closest(".result");
@@ -188,7 +217,19 @@ function wire() {
   // historique, dossier, pagination
   $("#btnBack").addEventListener("click", () => goHistory(-1));
   $("#btnForward").addEventListener("click", () => goHistory(1));
-  $("#scopeChip").addEventListener("click", clearScope);
+  $("#crumbs").addEventListener("click", (event) => {
+    const crumb = event.target.closest("[data-path]");
+    if (crumb) enterFolder(crumb.dataset.path);
+  });
+  $("#scopeActions").addEventListener("click", (event) => {
+    const button = event.target.closest("[data-act]");
+    if (!button) return;
+    if (button.dataset.act === "clear") clearScope();
+    if (button.dataset.act === "scope-here") scopeTo(S.browse);
+  });
+  $("#resultsHead").addEventListener("click", (event) => {
+    if (event.target.closest("[data-act='scope-here']")) scopeTo(S.browse);
+  });
   $("#btnMore").addEventListener("click", () => runSearch({ append: true, push: false }));
   $("#pagePrev").addEventListener("click", () => goPage(S.page - 1));
   $("#pageNext").addEventListener("click", () => goPage(S.page + 1));
@@ -315,65 +356,54 @@ function renderChip() {
 
 /* --------------------------------------------------------------- recherche */
 
-async function runSearch() {
-  const token = ++S.searchToken;
-  if (S.query.length < 2 && S.type === "all") {
-    S.results = [];
-    S.folders = [];
-    S.selected = -1;
-    $("#results").innerHTML = "";
-    renderHead();
-    showEmpty(true, "search");
-    return;
-  }
-  const data = await Bridge.call(
-    "search", S.query, S.type === "all" ? [] : [S.type], S.sort, 200
-  );
-  if (token !== S.searchToken) return;
-  if (data.error) {
-    toast("Recherche impossible : " + data.error, true);
-    return;
-  }
-  S.results = data.files || [];
-  S.folders = data.folders || [];
-  S.selected = -1;
-  renderResults(data);
-  renderHead(data);
-  if (S.results.length) select(0, false, false, 320);
-}
-
 function renderHead(data) {
   const head = $("#resultsHead");
-  if (!data) {
-    const total = S.boot?.stats?.files || 0;
-    const dirs = S.boot?.stats?.dirs || 0;
-    head.innerHTML = total
-      ? `<span>Index local : <strong>${fmtInt(total)}</strong> documents · <strong>${fmtInt(dirs)}</strong> dossiers</span>`
-      : `<span>Aucun document indexé — ouvrez l'onglet <strong>Index</strong> pour commencer.</span>`;
+  if (!data || S.mode === "idle") {
+    head.innerHTML = "";
     return;
   }
   const shown = S.results.length;
   const total = S.total || shown;
-  const scoped = !!S.folder;
-  let label = `${fmtInt(total)} ${S.query || !scoped ? "résultat" : "document"}${total > 1 ? "s" : ""}`;
-  if (!S.query && scoped) label = `${fmtInt(total)} document${total > 1 ? "s" : ""} dans ce dossier`;
-  let html = `<strong>${label.split(" ")[0]}</strong>${label.slice(label.indexOf(" "))}`;
-  if (total > shown) html += `<span class="dot"></span>${fmtInt(shown)} affichés`;
-  if (S.folders.length) html += `<span class="dot"></span><strong>${fmtInt(S.folders.length)}</strong> dossier${S.folders.length > 1 ? "s" : ""}`;
-  html += `<span class="dot"></span>${data.ms} ms`;
-  html += `<span class="spacer"></span><span class="index-summary">trié par ${esc($("#sort").selectedOptions[0].textContent.toLowerCase())}</span>`;
+  const here = S.scope || S.browse;
+  const name = folderName(here);
+  let html = "";
+  if (S.mode === "browse") {
+    html = `<strong>Contenu de</strong> ${esc(name)}`;
+    if (total) html += `<span class="dot"></span>${fmtInt(total)} document${total > 1 ? "s" : ""}`;
+    if (S.folders.length) {
+      html += `<span class="dot"></span><strong>${fmtInt(S.folders.length)}</strong> dossier${S.folders.length > 1 ? "s" : ""}`;
+    }
+  } else {
+    const label = S.query ? "résultat" : "document";
+    html = `<strong>${fmtInt(total)}</strong> ${label}${total > 1 ? "s" : ""}`;
+    html += S.scope
+      ? ` dans <strong>${esc(name)}</strong>`
+      : ` <span class="scope-all">dans tout le partage</span>`;
+    if (total > shown) html += `<span class="dot"></span>${fmtInt(shown)} affichés`;
+    if (S.folders.length) {
+      html += `<span class="dot"></span><strong>${fmtInt(S.folders.length)}</strong> dossier${S.folders.length > 1 ? "s" : ""}`;
+    }
+    if (S.browse && !S.scope) {
+      html += `<button class="head-action" data-act="scope-here" title="Limiter la recherche au dossier ${esc(name)}">Chercher dans « ${esc(name)} »</button>`;
+    }
+  }
+  html += `<span class="dot"></span>${String(data.ms ?? 0).replace(".", ",")} ms`;
+  const sortLabel = S.mode === "browse" && S.sort === "relevance"
+    ? "date"
+    : $("#sort").selectedOptions[0].textContent.toLowerCase();
+  html += `<span class="spacer"></span><span class="index-summary">trié par ${esc(sortLabel)}</span>`;
   head.innerHTML = html;
 }
 
 /* -------------------------------------------------------------- historique */
 
 function currentState() {
-  return { q: S.query, type: S.type, sort: S.sort, folder: S.folder };
+  return { q: S.query, type: S.type, sort: S.sort, browse: S.browse, scope: S.scope };
 }
 
 function sameState(a, b) {
   return !!a && !!b && a.q === b.q && a.type === b.type
-    && a.sort === b.sort && a.folder === b.folder;
+    && a.sort === b.sort && a.browse === b.browse && a.scope === b.scope;
 }
 
 function pushHistory(coalesce = false) {
@@ -411,7 +441,8 @@ async function goHistory(delta) {
   S.query = state.q;
   S.type = state.type;
   S.sort = state.sort;
-  S.folder = state.folder;
+  S.browse = state.browse || "";
+  S.scope = state.scope || "";
   $("#q").value = state.q;
   $("#sort").value = state.sort;
   $$("#typeChips .chip").forEach((chip) => {
@@ -423,16 +454,65 @@ async function goHistory(delta) {
   $("#q").focus();
 }
 
-/* ---------------------------------------------------------------- recherche */
+/* -------------------------------------------------------- dossier parcouru */
+
+function baseName(path) {
+  const clean = String(path || "").replace(/[\\/]+$/, "");
+  return clean.split(/[\\/]/).pop() || clean;
+}
+
+function folderName(path) {
+  return path ? baseName(path) : "tout le partage";
+}
+
+function parentPath(path) {
+  const clean = String(path || "").replace(/[\\/]+$/, "");
+  const cut = Math.max(clean.lastIndexOf("\\"), clean.lastIndexOf("/"));
+  return cut > 2 ? clean.slice(0, cut) : "";
+}
+
+function crumbTrail(path) {
+  const trail = [];
+  let current = String(path || "").replace(/[\\/]+$/, "");
+  while (current) {
+    trail.unshift(current);
+    const cut = Math.max(current.lastIndexOf("\\"), current.lastIndexOf("/"));
+    if (cut <= 2) break;
+    current = current.slice(0, cut);
+  }
+  return trail;
+}
 
 function renderScope() {
   const bar = $("#scopeBar");
-  bar.hidden = !S.folder;
-  if (!S.folder) return;
-  const clean = S.folder.replace(/[\\/]+$/, "");
-  const name = clean.split(/[\\/]/).pop() || clean;
-  $("#scopeName").textContent = name;
-  $("#scopeChip").title = `Retirer le dossier ${S.folder}`;
+  const here = S.scope || S.browse;
+  bar.hidden = !here;
+  if (!here) return;
+
+  const trail = crumbTrail(here);
+  const crumbs = trail.map((path, index) => {
+    const last = index === trail.length - 1;
+    const label = index === 0 ? path : baseName(path);
+    return `<span class="crumb-sep">›</span>`
+      + (last
+        ? `<span class="crumb here" title="${esc(path)}">${esc(label)}</span>`
+        : `<button class="crumb" data-path="${esc(path)}" title="${esc(path)}">${esc(label)}</button>`);
+  }).join("");
+
+  const scoped = !!S.scope;
+  $("#crumbs").innerHTML =
+    `<span class="scope-label">${scoped ? "Recherche dans" : "Vous êtes dans"}</span>`
+    + `<button class="crumb" data-path="" title="Revenir à tout le partage">Tout le partage</button>`
+    + crumbs;
+
+  let actions = "";
+  if (scoped) {
+    actions = `<span class="scope-badge"><svg><use href="#i-search"/></svg>Limitée à <strong>${esc(baseName(S.scope))}</strong>`
+      + `<button class="scope-clear" data-act="clear" title="Chercher dans tout le partage">×</button></span>`;
+  } else if (S.mode === "search") {
+    actions = `<span class="scope-note">Recherche sur tout le partage</span>`;
+  }
+  $("#scopeActions").innerHTML = actions;
 }
 
 function renderMore() {
@@ -444,26 +524,46 @@ function renderMore() {
   }
 }
 
-function scopeFolder(path) {
-  if (!path) return;
-  S.folder = path;
+function setQuery(value) {
+  S.query = value;
+  $("#q").value = value;
+  clearTimeout(S.searchTimer);
+}
+
+function enterFolder(path) {
+  S.browse = path || "";
+  S.scope = "";
+  setQuery("");
   renderScope();
   runSearch({ push: true });
   $("#q").focus();
 }
 
-function clearScope() {
-  if (!S.folder) return;
-  S.folder = "";
+function scopeTo(path) {
+  if (!path) return;
+  S.scope = path;
+  S.browse = path;
   renderScope();
   runSearch({ push: true });
+}
+
+function clearScope() {
+  if (!S.scope) return;
+  S.scope = "";
+  setQuery("");
+  renderScope();
+  runSearch({ push: true });
+  $("#q").focus();
 }
 
 async function runSearch(opts = {}) {
   const { push = true, coalesce = false, append = false } = opts;
   const token = ++S.searchToken;
-  const useful = S.query.length >= 2 || S.type !== "all" || !!S.folder;
-  if (!useful) {
+  const searching = S.query.length >= 2 || S.type !== "all";
+  const scoped = !!S.scope;
+  S.mode = searching || scoped ? "search" : (S.browse ? "browse" : "idle");
+
+  if (S.mode === "idle") {
     S.results = [];
     S.folders = [];
     S.total = 0;
@@ -471,6 +571,7 @@ async function runSearch(opts = {}) {
     $("#results").innerHTML = "";
     renderHead();
     renderMore();
+    renderScope();
     showEmpty(true, "search");
     return;
   }
@@ -478,9 +579,14 @@ async function runSearch(opts = {}) {
 
   const offset = append ? S.results.length : 0;
   const groups = S.type === "all" ? [] : [S.type];
-  const data = await Bridge.call(
-    "search", S.query, groups, S.sort, S.pageSize, S.folder, offset
-  );
+  let data;
+  if (S.mode === "browse") {
+    // Parcours : le contenu direct du dossier, et lui seul.
+    data = await Bridge.call("search", "", groups, S.sort, S.pageSize, null, offset, S.browse);
+  } else {
+    // Recherche : tout le partage, sauf limitation explicite à un dossier.
+    data = await Bridge.call("search", S.query, groups, S.sort, S.pageSize, S.scope || null, offset);
+  }
   if (token !== S.searchToken) return;
   if (data.error) {
     toast("Recherche impossible : " + data.error, true);
@@ -489,19 +595,13 @@ async function runSearch(opts = {}) {
 
   const files = data.files || [];
   S.results = append ? S.results.concat(files) : files;
-  const dirs = data.folders || [];
-  const prefix = S.folder.toLowerCase();
-  S.folders = S.folder
-    ? dirs.filter((folder) => {
-        const path = folder.path.toLowerCase();
-        return path.startsWith(prefix) && path !== prefix.replace(/[\\/]+$/, "");
-      })
-    : dirs;
+  S.folders = data.folders || [];
   S.total = Number(data.total || 0);
   if (!append) S.selected = -1;
 
-  renderResults(data);
+  renderResults();
   renderHead(data);
+  renderScope();
   renderMore();
   if (!append && files.length) select(0, false, false, 320);
 }
@@ -513,17 +613,20 @@ function renderResults() {
   if (S.folders.length) {
     html += `<div class="section-label">Dossiers</div>`;
     S.folders.forEach((folder) => {
+      const scopeButton = S.mode === "search" && S.query
+        ? `<button class="mini-btn" data-act="scope" title="Limiter la recherche à ce dossier">
+             <svg><use href="#i-search"/></svg><span>Chercher ici</span>
+           </button>`
+        : "";
       html += `
         <div class="folder-row" data-path="${esc(folder.path)}" data-name="${esc(folder.name)}">
           <div class="type-icon type-folder"><svg><use href="#i-folder"/></svg></div>
           <div class="folder-text">
             <div class="folder-name">${highlight(folder.name, S.query)}</div>
-            <div class="folder-path">${esc(folder.path)}</div>
+            <div class="folder-path">${pathHtml(folder.path)}</div>
           </div>
           <div class="folder-actions">
-            <button class="mini-btn" data-act="scope" title="Chercher dans ce dossier">
-              <svg><use href="#i-search"/></svg><span>Chercher ici</span>
-            </button>
+            ${scopeButton}
             <button class="mini-btn icon" data-act="open" title="Ouvrir dans l'explorateur">
               <svg><use href="#i-external"/></svg>
             </button>
@@ -539,7 +642,7 @@ function renderResults() {
         ${typeTile(item.kind)}
         <div class="result-text">
           <div class="result-name">${highlight(item.name, S.query)}</div>
-          <div class="result-path">${esc(item.folder)}</div>
+          <div class="result-path">${pathHtml(item.folder)}</div>
         </div>
         <div class="result-meta">
           <div class="size">${esc(item.size_human)}</div>
@@ -557,13 +660,18 @@ function showEmpty(show, mode = "search") {
   el.classList.toggle("show", show);
   if (!show) return;
   if (mode === "noresult") {
-    const where = S.folder ? " dans ce dossier" : "";
-    $("#emptyTitle").textContent = S.query
-      ? `Rien pour « ${S.query} »${where}`
-      : (S.folder ? "Rien dans ce dossier" : "Rien dans cette catégorie");
-    $("#emptyText").innerHTML = S.folder
-      ? "Retirez le dossier avec la croix au-dessus,<br>ou changez de mot."
-      : "Essayez un mot plus court, un nom de dossier,<br>ou retirez le filtre de type.";
+    if (S.mode === "browse") {
+      $("#emptyTitle").textContent = "Ce dossier est vide";
+      $("#emptyText").innerHTML = "Remontez d'un dossier avec le fil d'Ariane ci-dessus,<br>ou lancez une recherche sur tout le partage.";
+    } else {
+      const where = S.scope ? ` dans ${folderName(S.scope)}` : "";
+      $("#emptyTitle").textContent = S.query
+        ? `Rien pour « ${S.query} »${where}`
+        : (S.scope ? "Rien dans ce dossier" : "Rien dans cette catégorie");
+      $("#emptyText").innerHTML = S.scope
+        ? "Retirez la limitation avec la croix au-dessus,<br>ou changez de mot."
+        : "Essayez un mot plus court, un nom de dossier,<br>ou retirez le filtre de type.";
+    }
     $("#recentBlock").hidden = true;
   } else {
     $("#emptyTitle").textContent = "Cherchez dans tout le partage";
@@ -622,7 +730,7 @@ function previewFacts(item) {
 function renderPreviewDoc(item) {
   $("#previewDoc").innerHTML = `
     <div class="preview-name">${esc(item.name)}</div>
-    <div class="preview-sub">${esc(item.folder)}</div>
+    <div class="preview-sub">${pathHtml(item.folder)}</div>
     ${previewFacts(item)}`;
 }
 
@@ -655,6 +763,101 @@ function renderSkeleton() {
 }
 
 
+/* ------------------------------------------------ Word sans passer par Office */
+
+/* Word : la page est reconstruite dans la fenêtre à partir du fichier.
+   Titres, listes, tableaux, images et mise en forme sont conservés ;
+   rien à installer, aucune conversion à attendre. */
+const DOCX_EXTS = new Set([".docx", ".docm"]);
+const DOCX_HTML_MAX = 500000;
+const DOCX_STYLE_MAP = [
+  "p[style-name='Titre 1'] => h1:fresh",
+  "p[style-name='Titre 2'] => h2:fresh",
+  "p[style-name='Titre 3'] => h3:fresh",
+  "p[style-name='Titre 4'] => h4:fresh",
+  "p[style-name='Titre'] => h1:fresh",
+  "p[style-name='Titre du document'] => h1:fresh",
+  "p[style-name='Sous-titre'] => p.subtitle",
+  "p[style-name='Légende'] => p.caption",
+];
+const docxCache = new Map();
+
+function base64ToBytes(b64) {
+  const raw = atob(b64);
+  const bytes = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) bytes[i] = raw.charCodeAt(i);
+  return bytes;
+}
+
+/* Le HTML vient du document : on retire ce qui pourrait s'exécuter. */
+function sanitizeDocxHtml(html) {
+  return String(html)
+    .replace(/<script[\s\S]*?<\/script>/gi, "")
+    .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
+    .replace(/\son\w+\s*=\s*("[^"]*"|'[^']*')/gi, "")
+    .replace(/href\s*=\s*"(?:javascript|data):[^"]*"/gi, 'href="#"');
+}
+
+function clipDocxHtml(html) {
+  if (html.length <= DOCX_HTML_MAX) return { html, cut: false };
+  const pivot = html.lastIndexOf("</p>", DOCX_HTML_MAX);
+  return { html: html.slice(0, pivot > 0 ? pivot + 4 : DOCX_HTML_MAX), cut: true };
+}
+
+function paintDocx(entry, item, fromCache = false) {
+  const body = $("#previewBody");
+  body.dataset.path = item.path;
+  body.dataset.failed = "";
+  body.innerHTML = `
+    <div class="paper docx-paper">
+      <div class="docx-body">${entry.html}</div>
+      ${entry.cut ? `<div class="docx-cut">Aperçu limité au début du document — le bouton Ouvrir montre la suite.</div>` : ""}
+    </div>`;
+  $("#previewFlag").textContent = fromCache ? "document · déjà ouvert" : `document · ${entry.ms} ms`;
+  updatePreviewTools({ kind: "docx" });
+  updateOfficeWarn(null);
+  applyZoom();
+}
+
+async function renderDocx(item, token) {
+  if (!window.mammoth) return false;
+  const cached = docxCache.get(item.path);
+  if (cached) {
+    paintDocx(cached, item, true);
+    return true;
+  }
+  if (token !== S.previewToken) return false;
+  $("#previewFlag").innerHTML = "texte immédiat · mise en page en cours…";
+  const started = performance.now();
+  let payload;
+  try {
+    payload = await Bridge.call("docx_bytes", item.path);
+  } catch (err) {
+    payload = { ok: false };
+  }
+  if (token !== S.previewToken) return false;
+  if (!payload || !payload.ok) {
+    $("#previewFlag").textContent = payload?.too_big ? "aperçu texte (document lourd)" : "aperçu texte";
+    return false;
+  }
+  try {
+    const result = await window.mammoth.convertToHtml(
+      { arrayBuffer: base64ToBytes(payload.data).buffer },
+      { styleMap: DOCX_STYLE_MAP, includeDefaultStyleMap: true }
+    );
+    if (token !== S.previewToken) return false;
+    const clipped = clipDocxHtml(sanitizeDocxHtml(result.value));
+    const entry = { html: clipped.html, cut: clipped.cut, ms: Math.round(performance.now() - started) };
+    docxCache.set(item.path, entry);
+    if (docxCache.size > 6) docxCache.delete(docxCache.keys().next().value);
+    paintDocx(entry, item);
+    return true;
+  } catch (err) {
+    if (token === S.previewToken) $("#previewFlag").textContent = "aperçu texte";
+    return false;
+  }
+}
+
 async function previewFor(item) {
   if (!item) return;
   const body = $("#previewBody");
@@ -680,7 +883,9 @@ async function previewFor(item) {
   }
   if (token !== S.previewToken) return;
 
+  const isDocx = DOCX_EXTS.has(String(item.ext || "").toLowerCase());
   if (!fast || !fast.ok) {
+    if (isDocx && await renderDocx(item, token)) return;
     let full;
     try {
       full = await Bridge.call("preview", item.path, "full");
@@ -695,8 +900,14 @@ async function previewFor(item) {
 
   renderPreviewBody(fast, item, "fast");
 
-  // Word / Excel / PowerPoint : le texte arrive tout de suite, la vraie page suit.
-  const isOffice = ["word", "excel", "ppt"].includes(item.kind);
+  if (isDocx) {
+    // Word : mise en page immédiate dans la fenêtre, sans dépendre d'Office.
+    await renderDocx(item, token);
+    return;
+  }
+
+  // Excel / PowerPoint : le texte arrive tout de suite, la vraie page suit.
+  const isOffice = ["excel", "ppt"].includes(item.kind);
   if (fast.kind === "text" && isOffice && S.boot?.office) {
     $("#previewFlag").innerHTML = `texte immédiat · page réelle en cours…`;
     let full;
@@ -753,13 +964,17 @@ const ZOOMS = [0.75, 1, 1.25, 1.5, 2];
 
 function updatePreviewTools(result) {
   const tools = $("#previewTools");
-  if (!result || result.kind !== "image") {
+  const kind = result && result.kind;
+  if (kind !== "image" && kind !== "docx") {
     tools.hidden = true;
     return;
   }
+  tools.hidden = false;
+  // Un document Word mis en page n'a pas de pages à feuilleter ici : seule
+  // la taille s'ajuste.
+  $(".pager").hidden = kind !== "image";
   S.page = Number(result.page || 1);
   S.pages = Number(result.pages || 1);
-  tools.hidden = false;
   $("#pageNow").textContent = S.page;
   $("#pageTotal").textContent = S.pages;
   $("#pagePrev").disabled = S.page <= 1;
@@ -769,6 +984,12 @@ function updatePreviewTools(result) {
 }
 
 function applyZoom() {
+  const docx = document.querySelector("#previewBody .docx-body");
+  if (docx) {
+    docx.style.zoom = String(S.zoom);
+    docx.style.width = S.zoom === 1 ? "" : `${Math.round(100 / S.zoom)}%`;
+    return;
+  }
   const img = document.querySelector("#previewBody .paper-img");
   if (!img) return;
   if (S.zoom === 1) {
@@ -825,6 +1046,8 @@ function setZoom(value) {
   _zoomTimer = setTimeout(async () => {
     const item = S.previewItem;
     if (!item) return;
+    // Le document Word est du texte dans la fenêtre : le zoom est déjà appliqué.
+    if (document.querySelector("#previewBody .docx-paper")) return;
     const token = ++S.pageToken;
     const result = await Bridge.call("preview_page", item.path, S.page, S.zoom);
     if (token !== S.pageToken || !result.ok) return;
@@ -1225,11 +1448,12 @@ function onKey(event) {
   }
   if (event.key === "Escape") {
     if (inInput && input.value) {
-      input.value = "";
-      S.query = "";
+      setQuery("");
       runSearch();
-    } else if (S.folder) {
+    } else if (S.scope) {
       clearScope();
+    } else if (S.browse) {
+      enterFolder(parentPath(S.browse));
     } else {
       nav("search");
     }
@@ -1243,11 +1467,6 @@ function onKey(event) {
     const delta = event.key === "ArrowDown" ? 1 : -1;
     const next = Math.max(0, Math.min(S.results.length - 1, S.selected + delta));
     select(next, false, false, 0);
-    return;
-  }
-  if (event.key === "Enter" && S.selected >= 0 && !inInput) {
-    event.preventDefault();
-    openItem(S.results[S.selected]);
     return;
   }
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c"

@@ -18,6 +18,7 @@
   <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
   <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
   <symbol id="i-back" viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></symbol>
+  <symbol id="i-sort" viewBox="0 0 24 24"><path d="M4 7h12M4 12h8M4 17h5"/><path d="m16 14 3 3 3-3"/></symbol>
   <symbol id="i-scan" viewBox="0 0 24 24"><path d="M4 8V5.5A1.5 1.5 0 0 1 5.5 4H8M16 4h2.5A1.5 1.5 0 0 1 20 5.5V8M20 16v2.5a1.5 1.5 0 0 1-1.5 1.5H16M8 20H5.5A1.5 1.5 0 0 1 4 18.5V16"/><path d="M4 12h16"/></symbol>
   <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-8 8"/><path d="M18 14v5.5A1.5 1.5 0 0 1 16.5 21h-11A1.5 1.5 0 0 1 4 19.5v-11A1.5 1.5 0 0 1 5.5 7H11"/></symbol>
   <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8.5" y="8.5" width="12" height="12" rx="2"/><path d="M15.5 8.5V6A1.5 1.5 0 0 0 14 4.5H5A1.5 1.5 0 0 0 3.5 6v9A1.5 1.5 0 0 0 5 16.5h3.5"/></symbol>
@@ -65,6 +66,16 @@
           <kbd class="kbd">Ctrl K</kbd>
           <button class="btn-search" id="btnSearch">Chercher</button>
         </div>
+        <label class="sort-pill" title="Ordre des résultats">
+          <svg class="sort-icon"><use href="#i-sort"/></svg>
+          <span class="sort-label">Trier</span>
+          <select id="sort" aria-label="Ordre des résultats">
+            <option value="relevance">Pertinence</option>
+            <option value="date">Plus récents</option>
+            <option value="name">Nom A–Z</option>
+            <option value="size">Taille</option>
+          </select>
+        </label>
       </div>
       <div class="filter-row">
         <div class="chips" id="typeChips">
@@ -76,27 +87,14 @@
           <button class="chip" data-type="image">Images</button>
           <button class="chip" data-type="text">Texte</button>
         </div>
-        <label class="sort">
-          <span>Trier</span>
-          <select id="sort">
-            <option value="relevance">Pertinence</option>
-            <option value="date">Plus récents</option>
-            <option value="name">Nom A–Z</option>
-            <option value="size">Taille</option>
-          </select>
-        </label>
       </div>
     </div>
 
     <div class="workspace">
       <section class="results-pane">
         <div class="scope-bar" id="scopeBar" hidden>
-          <span class="scope-label">Dans</span>
-          <button class="scope-chip" id="scopeChip" title="Retirer ce dossier">
-            <svg><use href="#i-folder"/></svg>
-            <span id="scopeName"></span>
-            <span class="scope-x" aria-hidden="true">×</span>
-          </button>
+          <div class="crumbs" id="crumbs"></div>
+          <div class="scope-actions" id="scopeActions"></div>
         </div>
         <div class="results-head" id="resultsHead"></div>
         <div class="results-scroll" id="resultsScroll">
@@ -354,13 +352,14 @@
     <div class="help-grid">
       <article class="help-card"><span class="help-num">01</span><h3>Analyser le partage</h3><p>Onglet <strong>Index</strong>, « Ajouter un dossier », choisissez le lecteur réseau. L'index se met ensuite à jour tout seul ; « Analyser maintenant » force la mise à jour.</p></article>
       <article class="help-card"><span class="help-num">02</span><h3>Chercher</h3><p>Tape un nom, un dossier ou quelques mots. Les accents et les majuscules n'ont pas d'importance. Filtre par type avec les pastilles.</p></article>
-      <article class="help-card"><span class="help-num">03</span><h3>Prévisualiser</h3><p>Survolez un résultat : la première page s'affiche à droite. Double-clic ou <kbd>Entrée</kbd> ouvre le document dans Office ou le lecteur PDF.</p></article>
+      <article class="help-card"><span class="help-num">03</span><h3>Prévisualiser</h3><p>Survolez un résultat : la première page s'affiche à droite. Un clic sélectionne le document, un double-clic ou le bouton <strong>Ouvrir</strong> l'ouvre dans Office ou le lecteur PDF.</p></article>
     </div>
     <div class="panel shortcuts">
       <h2>Raccourcis</h2>
       <div class="shortcut-row"><span>Aller à la recherche</span><kbd>Ctrl</kbd><kbd>K</kbd></div>
+      <div class="shortcut-row"><span>Lancer la recherche</span><kbd>Entrée</kbd></div>
       <div class="shortcut-row"><span>Résultat suivant / précédent</span><kbd>↑</kbd><kbd>↓</kbd></div>
-      <div class="shortcut-row"><span>Ouvrir le document</span><kbd>Entrée</kbd></div>
+      <div class="shortcut-row"><span>Ouvrir le document</span><kbd>Double-clic</kbd></div>
       <div class="shortcut-row"><span>Copier le chemin</span><kbd>Ctrl</kbd><kbd>C</kbd></div>
       <div class="shortcut-row"><span>Effacer la recherche</span><kbd>Échap</kbd></div>
     </div>
@@ -370,6 +369,7 @@
 
 <div class="toast" id="toast"></div>
 
+<script src="vendor/mammoth.browser.min.js"></script>
 <script src="js/api.js"></script>
 <script src="js/app.js"></script>
 </body>

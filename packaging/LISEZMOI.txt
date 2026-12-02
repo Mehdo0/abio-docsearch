@@ -5,25 +5,41 @@ ABIONIC DOCSEARCH
 2. Double-clique AbionicDocSearch.exe.
 3. Onglet "Index" -> "Ajouter un dossier" -> choisis le lecteur reseau
    (par exemple T:\ ou \\srv-file\abioSERVER) -> "Lancer l'analyse".
-4. Onglet "Rechercher" : tape un nom, survole un resultat pour voir la
-   premiere page, double-clique pour ouvrir le document.
+4. Onglet "Rechercher" : tape un nom, Entree lance la recherche. Un clic
+   selectionne le document et affiche son apercu ; un double-clic (ou le
+   bouton "Ouvrir") ouvre le fichier.
 
 Aucune installation, aucun droit administrateur.
 
 
-NOUVEAU : NAVIGUER PLUS VITE
-----------------------------
-- Resultat de dossier : "Chercher ici" limite la recherche a ce dossier
-  (bandeau "Dans : CRS x" au-dessus des resultats, la croix le retire).
+NOUVEAU : APERCU WORD SANS OFFICE
+---------------------------------
+Les fichiers .docx s'affichent mis en page dans la fenetre d'apercu :
+titres, listes, tableaux et images, sans Word installe et sans conversion.
+Un document tres lourd montre son debut ; le bouton "Ouvrir" donne le reste.
+
+
+NOUVEAU : NAVIGUER ET CHERCHER
+------------------------------
+- Un clic sur un dossier l'ouvre ; le fil d'Ariane au-dessus des resultats
+  montre toujours ou vous etes ("VOUS ETES DANS ...").
+- La recherche porte sur tout le partage, meme quand vous etes dans un
+  dossier. Pour la limiter, bouton "Chercher dans ce dossier" (ou "Chercher
+  ici" sur une ligne de dossier) ; la croix retire la limitation.
+- Echap remonte d'un dossier.
+- Le tri est a cote de la barre de recherche ("Trier : pertinence, date,
+  nom, taille").
+- Chemin trop long : le milieu est coupe, la fin reste lisible.
 - Apercu : fleches "< 1 / 12 >" pour changer de page, "+ / -" ou Ctrl+molette
   pour zoomer, clic sur le pourcentage pour revenir a 100 %.
 - Plus de 200 resultats : bouton "Afficher les suivants" sous la liste ; le
   nombre total reel est toujours indique.
 - Word/Excel/PowerPoint ne repond pas : l'apercu texte s'affiche avec un
   bouton "Reessayer". Pas besoin de relancer le logiciel.
-- Raccourcis : Alt+Gauche / Alt+Droite = resultats precedent / suivant,
+- Raccourcis : Entree = lancer la recherche, double-clic = ouvrir,
+  Alt+Gauche / Alt+Droite = resultats precedent / suivant,
   Alt+Haut / Alt+Bas = page precedente / suivante, Ctrl+K = rechercher,
-  Echap = retirer le dossier puis effacer la recherche.
+  Echap = remonter d'un dossier puis effacer la recherche.
 
 OU SONT LES DONNEES
 -------------------

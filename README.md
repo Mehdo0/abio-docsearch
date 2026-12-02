@@ -25,10 +25,12 @@ une recherche instantanée.
 - **Cherche en moins d'une milliseconde**, sans tenir compte des accents ni
   des majuscules, avec recherche par préfixe et par phrase entre guillemets.
   `calib` trouve `abioCALIB`, `definitif` trouve `définitif`.
-- **Prévisualise la première page au survol** :
+- **Prévisualise le document sans quitter la fenêtre** :
+  - Word (.docx) : la page est reconstruite dans l'application (titres,
+    listes, tableaux, images) sans Word installé et sans conversion ;
   - PDF et images : rendu réel de la page ;
-  - Word, Excel, PowerPoint : le texte s'affiche immédiatement, puis la vraie
-    page arrive dès que l'Office du poste a fini la conversion ;
+  - Excel, PowerPoint, .doc anciens : le texte s'affiche immédiatement, puis
+    la vraie page arrive dès que l'Office du poste a fini la conversion ;
   - si Office ne répond pas : la page texte reste affichée.
 - **Résiste aux fichiers abîmés** : les DOCX dont le conteneur est incohérent
   sont lus directement dans leur XML, les CSV/WebP sont gérés, les tableaux
@@ -79,12 +81,17 @@ L'aperçu se feuillete : `1 / 12` sous la page, `+`/`−` pour zoomer (ou
 **Afficher les suivants** charge la suite quand il y a plus de 200 résultats ;
 le nombre total réel est toujours affiché.
 
+Les dossiers se parcourent au clic, et le fil d'Ariane au-dessus des résultats
+dit toujours où l'on est. La recherche, elle, porte sur tout le partage :
+**Chercher dans ce dossier** la limite, la croix retire la limitation.
+
 Si Office ne répond pas, l'aperçu texte reste affiché avec un bouton
 **Réessayer** : inutile de relancer l'application.
 
-Raccourcis : `Ctrl+K` recherche, `↑`/`↓` naviguer, `Entrée` ouvrir,
+Raccourcis : `Ctrl+K` recherche, `Entrée` lancer la recherche, `↑`/`↓`
+naviguer, double-clic ou bouton **Ouvrir** pour ouvrir le document,
 `Alt+←`/`Alt+→` résultats précédents/suivants, `Alt+↑`/`Alt+↓` page
-précédente/suivante, `Ctrl+C` copier le chemin, `Échap` retirer le dossier
+précédente/suivante, `Ctrl+C` copier le chemin, `Échap` remonter d'un dossier
 puis effacer.
 
 Après des changements sur le partage, rien à relancer : la mise à jour
@@ -261,5 +268,6 @@ copie temporaire, avec un message qui le signale.
 
 ---
 
-Projet interne Abionic SA. Les polices (Schibsted Grotesk, licence OFL) et le
-logo sont inclus pour l'interface uniquement.
+Projet interne Abionic SA. Les polices (Schibsted Grotesk, licence OFL), le
+logo et la bibliothèque de lecture Word (mammoth.js, licence BSD-2) sont
+inclus pour l'interface uniquement.
